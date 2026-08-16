@@ -1,0 +1,137 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  --bg: #0e0f13; /* app background */
+  --surface: #16181f; /* cards */
+  --surface-2: #1e212b; /* nested/pressed */
+  --hairline: #2a2e3a; /* 1px separators */
+  --text: #f4f5f7;
+  --muted: #8f97a8;
+  --accent: #ff7a64; /* viceroy coral — CTAs, active tab, selection */
+  --positive: #3ecf8e; /* income, under budget */
+  --gold: #ffd25f; /* savers */
+  --warn: #ffb020; /* nearing budget */
+  --danger: #ff5d73; /* over budget, destructive */
+
+  /* Category palette, stable order (donut/legends). */
+  --cat-0: #ff7a64;
+  --cat-1: #5b8def;
+  --cat-2: #3ecf8e;
+  --cat-3: #ffd25f;
+  --cat-4: #b584ff;
+  --cat-5: #ff8fb1;
+  --cat-6: #4dd4e8;
+  --cat-7: #f2994a;
+  --cat-8: #9be36d;
+  --cat-9: #8f97a8;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+}
+
+body {
+  background: var(--bg);
+  color: var(--text);
+  font-family: -apple-system, 'SF Pro Text', ui-sans-serif, system-ui, sans-serif;
+  -webkit-tap-highlight-color: transparent;
+  touch-action: manipulation;
+  overscroll-behavior: none;
+  -webkit-font-smoothing: antialiased;
+}
+
+/* ---- App frame: one 100dvh column; each screen scrolls inside .screen-scroll ---- */
+.app-frame {
+  height: 100dvh;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.screen-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior-y: contain;
+}
+
+/* ---- iOS chrome helpers ---- */
+.safe-top {
+  padding-top: env(safe-area-inset-top);
+}
+.safe-bottom {
+  padding-bottom: env(safe-area-inset-bottom);
+}
+.chrome {
+  user-select: none;
+  -webkit-user-select: none;
+}
+.blur-chrome {
+  -webkit-backdrop-filter: saturate(180%) blur(20px);
+  backdrop-filter: saturate(180%) blur(20px);
+  background: rgba(14, 15, 19, 0.72);
+}
+
+/* All monetary figures. */
+.tabular {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Pressed rows/cards. */
+.pressable {
+  transition:
+    transform 0.15s ease-out,
+    background-color 0.15s ease-out;
+}
+.pressable:active {
+  transform: scale(0.97);
+  background-color: var(--surface-2);
+}
+
+/* Skeleton shimmer for loading states. */
+.skeleton {
+  position: relative;
+  overflow: hidden;
+  background: var(--surface-2);
+  border-radius: 8px;
+  color: transparent;
+}
+.skeleton::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  transform: translateX(-100%);
+  background: linear-gradient(90deg, transparent, rgba(244, 245, 247, 0.06), transparent);
+  animation: shimmer 1.4s infinite;
+}
+@keyframes shimmer {
+  100% {
+    transform: translateX(100%);
+  }
+}
+
+@keyframes count-up-fade {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}

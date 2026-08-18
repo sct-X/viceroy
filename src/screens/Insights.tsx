@@ -4,18 +4,16 @@ import { useNavigate } from 'react-router-dom';
 import { format, parseISO, startOfMonth, subMonths } from 'date-fns';
 import { ChartLine, ChevronRight, Repeat, Store } from 'lucide-react';
 import { db, type TransactionRow } from '../lib/db';
-import { categoryRollup, isExternal, merchantKey, monthKeyOf, summarize, topMerchants } from '../lib/metrics';
+import { categoryRollup, monthKeyOf, summarize, topMerchants } from '../lib/metrics';
 import { detectRecurring, recurringMonthlyTotal } from '../lib/recurring';
 import { formatCents, formatWholeDollars } from '../lib/money';
 import Card from '../components/Card';
 import CashFlowBars, { type CashFlowMonth } from '../components/CashFlowBars';
 import Donut from '../components/Donut';
-import SankeyFlow, { type SankeyFlowLink, type SankeyFlowNode } from '../components/SankeyFlow';
+import MoneyFlow from '../components/MoneyFlow';
 import AmountText from '../components/AmountText';
 import EmptyState from '../components/EmptyState';
 import NavHeader from '../components/NavHeader';
-
-const OTHER_SPENDING_GREY = '#8F97A8';
 
 const TOP_MERCHANTS_N = 8;
 
@@ -104,92 +102,6 @@ export default function Insights(): JSX.Element {
   const recurringItems = useMemo(() => detectRecurring(allTx ?? []), [allTx]);
   const recurringMonthly = recurringMonthlyTotal(recurringItems);
 
-  // "Money flow" sankey for the selected month — income sources -> Cash -> spend
-  // categories, plus a Saved/From balance node for the leftover/shortfall.
-  const { sankeyNodes, sankeyLinks, sankeyCategoryIds } = useMemo(() => {
-    interface IncomeGroup {
-      key: string;
-      label: string;
-      cents: number;
-    }
-    const groups = new Map<string, { cents: number; labels: Map<string, number> }>();
-    for (const t of selectedRows) {
-      if (!isExternal(t) || t.amountCents <= 0) continue;
-      const key = merchantKey(t.description) || t.description;
-      let g = groups.get(key);
-      if (!g) {
-        g = { cents: 0, labels: new Map() };
-        groups.set(key, g);
-      }
-      g.cents += t.amountCents;
-      g.labels.set(t.description, (g.labels.get(t.description) ?? 0) + 1);
-    }
-    const incomeGroups: IncomeGroup[] = [];
-    for (const [key, g] of groups) {
-      let label = key;
-      let best = 0;
-      for (const [desc, count] of g.labels) {
-        if (count > best) {
-          best = count;
-          label = desc;
-        }
-      }
-      incomeGroups.push({ key, label, cents: g.cents });
-    }
-    incomeGroups.sort((a, b) => b.cents - a.cents || a.key.localeCompare(b.key));
-
-    const topIncome = incomeGroups.slice(0, 3);
-    const otherIncomeCents = incomeGroups.slice(3).reduce((sum, g) => sum + g.cents, 0);
-    const totalIncomeCents = incomeGroups.reduce((sum, g) => sum + g.cents, 0);
-
-    const topCats = categoryThis.slice(0, 6);
-    const otherSpendingCents = categoryThis.slice(6).reduce((sum, c) => sum + c.cents, 0);
-
-    const netCents = totalIncomeCents - totalSelectedSpend;
-
-    const nodes: SankeyFlowNode[] = [];
-    const links: SankeyFlowLink[] = [];
-
-    if (netCents < 0) {
-      nodes.push({ id: 'from-balance', name: 'From balance', kind: 'income', color: 'var(--warn)' });
-      links.push({ source: 'from-balance', target: 'cash', valueCents: -netCents });
-    }
-    for (const g of topIncome) {
-      const id = `income-${g.key}`;
-      nodes.push({ id, name: g.label, kind: 'income', color: 'var(--positive)' });
-      links.push({ source: id, target: 'cash', valueCents: g.cents });
-    }
-    if (otherIncomeCents > 0) {
-      nodes.push({ id: 'other-income', name: 'Other income', kind: 'income', color: 'var(--positive)' });
-      links.push({ source: 'other-income', target: 'cash', valueCents: otherIncomeCents });
-    }
-
-    nodes.push({ id: 'cash', name: 'Cash', kind: 'hub', color: 'var(--muted)' });
-
-    for (const c of topCats) {
-      nodes.push({ id: c.categoryId, name: c.name, kind: 'category', color: c.color });
-      links.push({ source: 'cash', target: c.categoryId, valueCents: c.cents });
-    }
-    if (otherSpendingCents > 0) {
-      nodes.push({ id: 'other-spending', name: 'Other', kind: 'category', color: OTHER_SPENDING_GREY });
-      links.push({ source: 'cash', target: 'other-spending', valueCents: otherSpendingCents });
-    }
-    if (netCents > 0) {
-      nodes.push({ id: 'saved', name: 'Saved', kind: 'saved', color: 'var(--gold)' });
-      links.push({ source: 'cash', target: 'saved', valueCents: netCents });
-    }
-
-    const categoryIds = new Set(topCats.map((c) => c.categoryId));
-    return { sankeyNodes: nodes, sankeyLinks: links, sankeyCategoryIds: categoryIds };
-  }, [selectedRows, categoryThis, totalSelectedSpend]);
-
-  function handleSankeyNodeClick(id: string): void {
-    if (sankeyCategoryIds.has(id)) navigate(`/activity?category=${encodeURIComponent(id)}`);
-    // The aggregated "Other" spending node has no single category filter —
-    // land on the unfiltered feed instead of being a dead control.
-    else if (id === 'other-spending') navigate('/activity');
-  }
-
   return (
     <>
       <NavHeader title="Insights" />
@@ -217,12 +129,12 @@ export default function Insights(): JSX.Element {
               />
             </Card>
 
-            <Card title="Money flow">
-              <SankeyFlow
-                nodes={sankeyNodes}
-                links={sankeyLinks}
-                height={340}
-                onNodeClick={handleSankeyNodeClick}
+            <Card>
+              <MoneyFlow
+                rows={selectedRows}
+                categories={categories ?? []}
+                parents={categoryThis}
+                monthKey={selectedMonthKey}
               />
             </Card>
 

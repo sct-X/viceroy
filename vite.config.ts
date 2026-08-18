@@ -62,8 +62,13 @@ export default defineConfig({
       workbox: {
         globPatterns: ['**/*.{js,css,html,png,svg,woff2}'],
         navigateFallback: 'index.html',
-        // Never cache banking responses.
-        runtimeCaching: [{ urlPattern: /^https:\/\/api\.up\.com\.au\//, handler: 'NetworkOnly' }],
+        // The Hermes bridge (serve.mjs) is a live API, not part of the app shell.
+        navigateFallbackDenylist: [/\/api\//],
+        // Never cache banking or Hermes-bridge responses.
+        runtimeCaching: [
+          { urlPattern: /^https:\/\/api\.up\.com\.au\//, handler: 'NetworkOnly' },
+          { urlPattern: /\/api\/hermes/, handler: 'NetworkOnly' },
+        ],
       },
     }),
   ],

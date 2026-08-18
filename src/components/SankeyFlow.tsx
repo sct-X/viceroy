@@ -25,6 +25,13 @@ interface SankeyFlowProps {
   nodes: SankeyFlowNode[];
   links: SankeyFlowLink[];
   height?: number;
+  /** Vertical gap between nodes — tighten for dense (detail/fullscreen) graphs. */
+  nodePadding?: number;
+  /**
+   * 'stacked' (default): name over value, two lines — needs ~30px per node.
+   * 'inline': one line "Name · $1.2k" — for dense graphs where rows are ~20px.
+   */
+  labelMode?: 'stacked' | 'inline';
   onNodeClick?: (id: string) => void;
 }
 
@@ -136,6 +143,8 @@ export default function SankeyFlow({
   nodes,
   links,
   height = 320,
+  nodePadding = NODE_PADDING,
+  labelMode = 'stacked',
   onNodeClick,
 }: SankeyFlowProps): JSX.Element {
   const gradientBase = `sflow-${useId().replace(/[^a-zA-Z0-9]/g, '')}`;
@@ -220,19 +229,45 @@ export default function SankeyFlow({
           ry={radius}
           fill={fill}
         />
-        <text x={labelX} y={cy - 4} textAnchor={textAnchor} fontSize={13} fontWeight={600} fill="var(--text)">
-          {payload.name}
-        </text>
-        <text
-          x={labelX}
-          y={cy + 11}
-          textAnchor={textAnchor}
-          fontSize={11}
-          fill="var(--muted)"
-          style={{ fontVariantNumeric: 'tabular-nums' }}
-        >
-          {formatCompact(payload.value)}
-        </text>
+        {labelMode === 'inline' ? (
+          <text
+            x={labelX}
+            y={cy + 4}
+            textAnchor={textAnchor}
+            fontSize={11.5}
+            fontWeight={600}
+            fill="var(--text)"
+            style={{ fontVariantNumeric: 'tabular-nums' }}
+          >
+            {payload.name}
+            <tspan fontWeight={400} fill="var(--muted)">
+              {` · ${formatCompact(payload.value)}`}
+            </tspan>
+          </text>
+        ) : (
+          <>
+            <text
+              x={labelX}
+              y={cy - 4}
+              textAnchor={textAnchor}
+              fontSize={13}
+              fontWeight={600}
+              fill="var(--text)"
+            >
+              {payload.name}
+            </text>
+            <text
+              x={labelX}
+              y={cy + 11}
+              textAnchor={textAnchor}
+              fontSize={11}
+              fill="var(--muted)"
+              style={{ fontVariantNumeric: 'tabular-nums' }}
+            >
+              {formatCompact(payload.value)}
+            </text>
+          </>
+        )}
       </g>
     );
   };
@@ -276,7 +311,7 @@ export default function SankeyFlow({
         <Sankey
           data={graph}
           nodeWidth={NODE_WIDTH}
-          nodePadding={NODE_PADDING}
+          nodePadding={nodePadding}
           margin={MARGIN}
           iterations={32}
           node={renderNode}

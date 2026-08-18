@@ -67,6 +67,17 @@ are made in demo mode; edits (categorising a transaction, adding a tag) only wri
 IndexedDB and show a "Demo — not saved to Up" toast instead of calling the Up API. Toggle it on
 from the Connect screen ("Try demo mode") or from **Settings → Connection → Demo mode**.
 
+## Ask tab (Hermes)
+
+The **Ask** tab is an optional AI chat for questions about your Up data ("how much did I spend
+this month?", "what subscriptions am I paying for?"). It requires Viceroy to be served by
+`deploy/serve.mjs` on a machine that also runs the local Hermes agent: the server exposes a
+same-origin `POST /api/hermes` bridge that runs the agent in one-shot mode, grounded in the local
+Up ledger (`~/Hermes/bin/upq.sh`, read-only). On any other host (GitHub Pages, Vercel,
+`npm run dev`) the tab detects that the bridge is missing and shows an explainer instead. Chat
+history lives only in your device's `localStorage`; questions and answers travel only between your
+device and your own server over the tailnet.
+
 ## Privacy model
 
 - **Token:** entered at runtime on the Connect screen, stored only in your device's

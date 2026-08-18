@@ -1,5 +1,5 @@
 import { NavLink } from 'react-router-dom';
-import { ArrowRightLeft, ChartLine, House, Landmark, PiggyBank } from 'lucide-react';
+import { ArrowRightLeft, ChartLine, House, Landmark, PiggyBank, Sparkles } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 
 interface TabDef {
@@ -18,6 +18,7 @@ const TABS: TabDef[] = [
   // No `end` → NavLink prefix matching keeps Insights active on /insights/* too
   // (e.g. /insights/recurring).
   { to: '/insights', label: 'Insights', icon: ChartLine },
+  { to: '/ask', label: 'Ask', icon: Sparkles },
 ];
 
 /**

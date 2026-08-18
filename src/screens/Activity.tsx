@@ -132,7 +132,8 @@ export default function Activity(): JSX.Element {
     const category = searchParams.get('category');
     const merchant = searchParams.get('merchant');
     if (account) setFilters((f) => ({ ...f, accountIds: [account] }));
-    if (category) setFilters((f) => ({ ...f, categoryParentId: category, categoryChildId: null }));
+    if (category)
+      setFilters((f) => ({ ...f, categoryParentId: category, categoryChildId: searchParams.get('child') }));
     if (merchant) setMerchantFilter(merchant);
   }, [searchParams]);
 
@@ -266,6 +267,7 @@ export default function Activity(): JSX.Element {
   function clearCategory(): void {
     setFilters((f) => ({ ...f, categoryParentId: null, categoryChildId: null }));
     if (searchParams.get('category')) clearUrlParam('category');
+    if (searchParams.get('child')) clearUrlParam('child');
   }
   function clearDate(): void {
     setFilters((f) => ({ ...f, datePreset: null, dateFrom: null, dateTo: null }));

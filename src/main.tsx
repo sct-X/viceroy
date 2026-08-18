@@ -32,6 +32,7 @@ const TxDetail = lazy(() => import('./screens/TxDetail'));
 const Budget = lazy(() => import('./screens/Budget'));
 const Insights = lazy(() => import('./screens/Insights'));
 const Recurring = lazy(() => import('./screens/Recurring'));
+const Ask = lazy(() => import('./screens/Ask'));
 const Settings = lazy(() => import('./screens/Settings'));
 
 /** Full-screen skeleton shown while a lazy screen chunk loads. */
@@ -166,6 +167,7 @@ const router = createHashRouter([
       { path: 'budget', element: <Budget /> },
       { path: 'insights', element: <Insights /> },
       { path: 'insights/recurring', element: <Recurring /> },
+      { path: 'ask', element: <Ask /> },
       { path: 'settings', element: <Settings /> },
       { path: '*', element: <Navigate to="/" replace /> },
     ],

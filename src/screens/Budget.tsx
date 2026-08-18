@@ -3,7 +3,7 @@ import { useLiveQuery } from 'dexie-react-hooks';
 import { addDays, addMonths, format, parseISO, startOfMonth, subDays, subMonths } from 'date-fns';
 import { ChevronLeft, ChevronRight, Minus, PiggyBank, Plus } from 'lucide-react';
 import { db, getMeta, type BudgetRow, type CategoryRow } from '../lib/db';
-import { childRollup, monthKeyOf } from '../lib/metrics';
+import { categoryRollup, childRollup, monthKeyOf, summarize } from '../lib/metrics';
 import { getSyncDepth } from '../lib/settings';
 import { formatCents } from '../lib/money';
 import Card from '../components/Card';
@@ -19,6 +19,13 @@ import NavHeader from '../components/NavHeader';
 function monthLabel(monthKey: string): string {
   return format(parseISO(`${monthKey}-01`), 'MMMM yyyy');
 }
+
+// Budgets can target three scopes, all stored in the same `[monthKey+categoryId]`
+// table: a CHILD category id (the original design), a PARENT category id
+// ("All Good Life"), or this sentinel for one overall cap on total spending.
+// Up's real ids are UUIDs/slugs, so the sentinel can't collide.
+const TOTAL_BUDGET_ID = '__total__';
+const TOTAL_BUDGET_NAME = 'Total spending';
 
 /** Round to the nearest $10, never negative. */
 function roundToTen(cents: number): number {
@@ -43,8 +50,13 @@ interface ParentGroup {
   parentId: string;
   parentName: string;
   lines: BudgetLine[];
+  /** Sums over child `lines` only. */
   budgetedCents: number;
   spentCents: number;
+  /** Set when the parent itself has an "All …" budget row. */
+  parentBudgetCents: number | null;
+  /** Whole-parent spend (used by the "All …" line). */
+  parentSpentCents: number;
 }
 
 interface EditTarget {
@@ -155,22 +167,64 @@ function BudgetEditSheet({ target, onClose, onSave, onRemove }: BudgetEditSheetP
 // "+ Add budget" sheet — unbudgeted child categories grouped by parent
 // ---------------------------------------------------------------------------
 
+interface AddOption {
+  id: string;
+  name: string;
+  suggestionCents: number;
+  /** True for the "All <parent>" whole-group option — styled as a header row. */
+  wholeGroup?: boolean;
+}
+
 interface AddBudgetSheetProps {
   open: boolean;
   onClose: () => void;
-  groups: { parentId: string; parentName: string; children: { id: string; name: string; suggestionCents: number }[] }[];
+  groups: { parentId: string; parentName: string; children: AddOption[] }[];
+  /** Suggestion for a "Total spending" budget; null when one already exists. */
+  totalSuggestionCents: number | null;
   onPick: (categoryId: string, categoryName: string, suggestionCents: number) => void;
 }
 
-function AddBudgetSheet({ open, onClose, groups, onPick }: AddBudgetSheetProps): JSX.Element {
+function AddBudgetSheet({
+  open,
+  onClose,
+  groups,
+  totalSuggestionCents,
+  onPick,
+}: AddBudgetSheetProps): JSX.Element {
   return (
     <Sheet open={open} onClose={onClose} title="Add budget">
-      {groups.length === 0 ? (
+      {groups.length === 0 && totalSuggestionCents === null ? (
         <p className="px-1 py-8 text-center text-[15px] text-muted">
           Every category already has a budget this month.
         </p>
       ) : (
         <div className="pb-2">
+          {totalSuggestionCents !== null ? (
+            <div className="mb-4">
+              <div className="px-1 pb-1.5 pt-1 text-[11px] font-semibold uppercase tracking-[0.06em] text-muted">
+                Everything
+              </div>
+              <div className="overflow-hidden rounded-xl bg-[color-mix(in_srgb,var(--surface-2)_40%,var(--surface))]">
+                <button
+                  type="button"
+                  onClick={() => onPick(TOTAL_BUDGET_ID, TOTAL_BUDGET_NAME, totalSuggestionCents)}
+                  className="pressable chrome flex w-full items-center justify-between gap-3 px-3 py-3 text-left"
+                >
+                  <span className="min-w-0 truncate text-[15px] font-medium text-ink">
+                    {TOTAL_BUDGET_NAME}
+                  </span>
+                  <span className="tabular flex-none text-[13px] text-muted">
+                    {totalSuggestionCents > 0
+                      ? `Spent ${formatCents(totalSuggestionCents, 'AUD', 'never')}`
+                      : 'No spend yet'}
+                  </span>
+                </button>
+              </div>
+              <p className="px-1 pt-1.5 text-[12px] leading-4 text-muted">
+                One cap across everything you spend, regardless of category.
+              </p>
+            </div>
+          ) : null}
           {groups.map((g) => (
             <div key={g.parentId} className="mb-4">
               <div className="px-1 pb-1.5 pt-1 text-[11px] font-semibold uppercase tracking-[0.06em] text-muted">
@@ -189,7 +243,11 @@ function AddBudgetSheet({ open, onClose, groups, onPick }: AddBudgetSheetProps):
                     onClick={() => onPick(c.id, c.name, c.suggestionCents)}
                     className="pressable chrome flex w-full items-center justify-between gap-3 px-3 py-3 text-left"
                   >
-                    <span className="min-w-0 truncate text-[15px] text-ink">{c.name}</span>
+                    <span
+                      className={`min-w-0 truncate text-[15px] ${c.wholeGroup ? 'font-medium text-accent' : 'text-ink'}`}
+                    >
+                      {c.name}
+                    </span>
                     <span className="tabular flex-none text-[13px] text-muted">
                       {c.suggestionCents > 0
                         ? `Spent ${formatCents(c.suggestionCents, 'AUD', 'never')}`
@@ -275,23 +333,68 @@ export default function Budget(): JSX.Element {
     return new Map(rollup.map((r) => [r.categoryId, r.cents]));
   }, [monthTx, categories]);
 
+  const spendByParent = useMemo(() => {
+    const rollup = categoryRollup(monthTx ?? [], categories ?? []);
+    return new Map(rollup.map((r) => [r.categoryId, r.cents]));
+  }, [monthTx, categories]);
+
+  const monthSpendCents = useMemo(() => summarize(monthTx ?? []).spendingCents, [monthTx]);
+
+  /** Which of the three scopes a stored budget row targets. */
+  const scopeOf = useMemo(() => {
+    return (id: string): 'total' | 'parent' | 'child' => {
+      if (id === TOTAL_BUDGET_ID) return 'total';
+      if (id === 'uncategorized') return 'parent';
+      const cat = categoriesById.get(id);
+      return cat && cat.parentId === null ? 'parent' : 'child';
+    };
+  }, [categoriesById]);
+
+  const totalBudgetRow = useMemo(
+    () => (budgetRows ?? []).find((r) => r.categoryId === TOTAL_BUDGET_ID) ?? null,
+    [budgetRows],
+  );
+
+  const parentNameOf = (parentId: string): string =>
+    parentId === 'uncategorized'
+      ? 'Uncategorised'
+      : (categoriesById.get(parentId)?.name ?? humanizeSlug(parentId));
+
   const groups = useMemo<ParentGroup[]>(() => {
     const byParent = new Map<string, ParentGroup>();
-    for (const row of budgetRows ?? []) {
-      const cat = categoriesById.get(row.categoryId);
-      const parentId = cat?.parentId ?? 'uncategorized';
-      const parentName =
-        parentId === 'uncategorized'
-          ? 'Uncategorised'
-          : (categoriesById.get(parentId)?.name ?? humanizeSlug(parentId));
-      const categoryName = cat?.name ?? humanizeSlug(row.categoryId);
-      const spentCents = spendByCategory.get(row.categoryId) ?? 0;
+    const groupFor = (parentId: string): ParentGroup => {
       let group = byParent.get(parentId);
       if (!group) {
-        group = { parentId, parentName, lines: [], budgetedCents: 0, spentCents: 0 };
+        group = {
+          parentId,
+          parentName: parentNameOf(parentId),
+          lines: [],
+          budgetedCents: 0,
+          spentCents: 0,
+          parentBudgetCents: null,
+          parentSpentCents: spendByParent.get(parentId) ?? 0,
+        };
         byParent.set(parentId, group);
       }
-      group.lines.push({ categoryId: row.categoryId, categoryName, budgetedCents: row.amountCents, spentCents });
+      return group;
+    };
+    for (const row of budgetRows ?? []) {
+      const scope = scopeOf(row.categoryId);
+      if (scope === 'total') continue; // rendered as its own card
+      if (scope === 'parent') {
+        groupFor(row.categoryId).parentBudgetCents = row.amountCents;
+        continue;
+      }
+      const cat = categoriesById.get(row.categoryId);
+      const parentId = cat?.parentId ?? 'uncategorized';
+      const group = groupFor(parentId);
+      const spentCents = spendByCategory.get(row.categoryId) ?? 0;
+      group.lines.push({
+        categoryId: row.categoryId,
+        categoryName: cat?.name ?? humanizeSlug(row.categoryId),
+        budgetedCents: row.amountCents,
+        spentCents,
+      });
       group.budgetedCents += row.amountCents;
       group.spentCents += spentCents;
     }
@@ -299,41 +402,73 @@ export default function Budget(): JSX.Element {
     out.sort((a, b) => a.parentName.localeCompare(b.parentName));
     for (const g of out) g.lines.sort((a, b) => a.categoryName.localeCompare(b.categoryName));
     return out;
-  }, [budgetRows, categoriesById, spendByCategory]);
+  }, [budgetRows, categoriesById, spendByCategory, spendByParent, scopeOf]);
 
-  const totalBudgeted = useMemo(
-    () => (budgetRows ?? []).reduce((sum, r) => sum + r.amountCents, 0),
-    [budgetRows],
-  );
-  const totalSpent = useMemo(
-    () => groups.reduce((sum, g) => sum + g.spentCents, 0),
-    [groups],
-  );
+  // Summary must not double-count overlapping scopes: a total budget overrides
+  // everything; otherwise parent budgets absorb their children's, and only
+  // child budgets with no parent-level budget count on their own.
+  const { totalBudgeted, totalSpent } = useMemo(() => {
+    if (totalBudgetRow) {
+      return { totalBudgeted: totalBudgetRow.amountCents, totalSpent: monthSpendCents };
+    }
+    let budgeted = 0;
+    let spent = 0;
+    for (const g of groups) {
+      if (g.parentBudgetCents !== null) {
+        budgeted += g.parentBudgetCents;
+        spent += g.parentSpentCents;
+      } else {
+        budgeted += g.budgetedCents;
+        spent += g.spentCents;
+      }
+    }
+    return { totalBudgeted: budgeted, totalSpent: spent };
+  }, [totalBudgetRow, monthSpendCents, groups]);
   const totalLeft = totalBudgeted - totalSpent;
 
   const addGroups = useMemo(() => {
     const budgetedIds = new Set((budgetRows ?? []).map((r) => r.categoryId));
-    const byParent = new Map<
-      string,
-      { parentId: string; parentName: string; children: { id: string; name: string; suggestionCents: number }[] }
-    >();
-    for (const c of categories ?? []) {
-      if (c.parentId === null) continue; // parents can't be budgeted directly
-      if (budgetedIds.has(c.id)) continue;
-      const parentId = c.parentId;
-      const parentName = categoriesById.get(parentId)?.name ?? humanizeSlug(parentId);
+    const byParent = new Map<string, { parentId: string; parentName: string; children: AddOption[] }>();
+    const groupFor = (parentId: string, parentName: string) => {
       let group = byParent.get(parentId);
       if (!group) {
         group = { parentId, parentName, children: [] };
         byParent.set(parentId, group);
       }
-      group.children.push({ id: c.id, name: c.name, suggestionCents: spendByCategory.get(c.id) ?? 0 });
+      return group;
+    };
+    for (const c of categories ?? []) {
+      if (c.parentId === null) continue; // parents are offered via their "All …" row below
+      if (budgetedIds.has(c.id)) continue;
+      const parentName = categoriesById.get(c.parentId)?.name ?? humanizeSlug(c.parentId);
+      groupFor(c.parentId, parentName).children.push({
+        id: c.id,
+        name: c.name,
+        suggestionCents: spendByCategory.get(c.id) ?? 0,
+      });
     }
-    const out = Array.from(byParent.values());
-    out.sort((a, b) => a.parentName.localeCompare(b.parentName));
-    for (const g of out) g.children.sort((a, b) => a.name.localeCompare(b.name));
-    return out;
-  }, [categories, budgetRows, categoriesById, spendByCategory]);
+    for (const g of byParent.values()) g.children.sort((a, b) => a.name.localeCompare(b.name));
+    // Whole-group "All …" option at the top of each parent's list. Parents whose
+    // children are all budgeted but who lack an "All" budget still need a group,
+    // as does Uncategorised (which has no child categories at all).
+    const parentIds = new Set<string>();
+    for (const c of categories ?? []) if (c.parentId === null) parentIds.add(c.id);
+    if ((spendByParent.get('uncategorized') ?? 0) > 0) parentIds.add('uncategorized');
+    for (const parentId of parentIds) {
+      if (budgetedIds.has(parentId)) continue;
+      const parentName = parentNameOf(parentId);
+      const group = groupFor(parentId, parentName);
+      group.children.unshift({
+        id: parentId,
+        name: `All ${parentName}`,
+        suggestionCents: spendByParent.get(parentId) ?? 0,
+        wholeGroup: true,
+      });
+    }
+    const result = Array.from(byParent.values()).filter((g) => g.children.length > 0);
+    result.sort((a, b) => a.parentName.localeCompare(b.parentName));
+    return result;
+  }, [categories, budgetRows, categoriesById, spendByCategory, spendByParent]);
 
   const canCopyLastMonth = (budgetRows?.length ?? -1) === 0 && (prevBudgetRows?.length ?? 0) > 0;
 
@@ -438,8 +573,28 @@ export default function Budget(): JSX.Element {
           </div>
         ) : (
           <div className="space-y-4">
-            {/* Summary card */}
-            <Card>
+            {/* Summary card — becomes the editable "Total spending" budget when one exists */}
+            <Card
+              onClick={
+                totalBudgetRow
+                  ? () =>
+                      setEditTarget({
+                        categoryId: TOTAL_BUDGET_ID,
+                        categoryName: TOTAL_BUDGET_NAME,
+                        amountCents: totalBudgetRow.amountCents,
+                        isNew: false,
+                      })
+                  : undefined
+              }
+            >
+              {totalBudgetRow ? (
+                <div className="mb-2 flex items-center justify-between">
+                  <span className="text-[13px] font-semibold uppercase tracking-[0.04em] text-muted">
+                    {TOTAL_BUDGET_NAME}
+                  </span>
+                  <span className="text-[12px] text-muted">Tap to edit</span>
+                </div>
+              ) : null}
               <div className="mb-3 flex items-center justify-between">
                 <div>
                   <div className="text-[11px] font-medium uppercase tracking-[0.06em] text-muted">
@@ -481,11 +636,41 @@ export default function Budget(): JSX.Element {
                   <span className="text-[13px] font-semibold uppercase tracking-[0.04em] text-muted">
                     {g.parentName}
                   </span>
-                  <span className="tabular text-[13px] text-muted">
-                    {formatCents(g.spentCents, 'AUD', 'never')} / {formatCents(g.budgetedCents, 'AUD', 'never')}
-                  </span>
+                  {/* When an "All …" budget exists its own line carries the numbers. */}
+                  {g.parentBudgetCents === null && g.lines.length > 0 ? (
+                    <span className="tabular text-[13px] text-muted">
+                      {formatCents(g.spentCents, 'AUD', 'never')} / {formatCents(g.budgetedCents, 'AUD', 'never')}
+                    </span>
+                  ) : null}
                 </div>
                 <div className="divide-y divide-hairline">
+                  {g.parentBudgetCents !== null ? (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setEditTarget({
+                          categoryId: g.parentId,
+                          categoryName: `All ${g.parentName}`,
+                          amountCents: g.parentBudgetCents ?? 0,
+                          isNew: false,
+                        })
+                      }
+                      className="pressable chrome block w-full py-3 text-left"
+                    >
+                      <div className="mb-1.5 flex items-center justify-between">
+                        <span className="min-w-0 truncate text-[15px] font-medium text-accent">
+                          All {g.parentName}
+                        </span>
+                        <span className="tabular flex-none pl-2 text-[13px] text-muted">
+                          {formatCents(g.parentSpentCents, 'AUD', 'never')} /{' '}
+                          {formatCents(g.parentBudgetCents, 'AUD', 'never')}
+                        </span>
+                      </div>
+                      <ProgressBar
+                        value={g.parentBudgetCents > 0 ? g.parentSpentCents / g.parentBudgetCents : 0}
+                      />
+                    </button>
+                  ) : null}
                   {g.lines.map((line) => {
                     const ratio = line.budgetedCents > 0 ? line.spentCents / line.budgetedCents : 0;
                     return (
@@ -524,7 +709,13 @@ export default function Budget(): JSX.Element {
         )}
       </div>
 
-      <AddBudgetSheet open={addOpen} onClose={() => setAddOpen(false)} groups={addGroups} onPick={pickNewBudget} />
+      <AddBudgetSheet
+        open={addOpen}
+        onClose={() => setAddOpen(false)}
+        groups={addGroups}
+        totalSuggestionCents={totalBudgetRow ? null : monthSpendCents}
+        onPick={pickNewBudget}
+      />
       <BudgetEditSheet
         target={editTarget}
         onClose={() => setEditTarget(null)}
